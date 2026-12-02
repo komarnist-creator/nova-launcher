@@ -1,0 +1,40 @@
+name: build-exe
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-exe
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        shell: bash
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          if [ -f Cargo.toml ]; then DIR=.; else DIR=$(dirname "$(ls */Cargo.toml | head -n 1)"); fi
+          cd "$DIR"
+          cargo build --release
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp target/release/nova.exe "$GITHUB_WORKSPACE/out/nova.exe"
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest out/nova.exe \
+            --title "nova (latest)" \
+            --notes "Свежая сборка nova.exe" \
+            --target ${{ github.sha }}

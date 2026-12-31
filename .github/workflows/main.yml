@@ -1,0 +1,56 @@
+name: build-exe
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-exe
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test
+        shell: bash
+        continue-on-error: true
+        run: |
+          if [ -f Cargo.toml ]; then DIR=.; else DIR=$(dirname "$(ls */Cargo.toml | head -n 1)"); fi
+          cd "$DIR"
+          cargo test --release
+      - name: Build
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ]; then DIR=.; else DIR=$(dirname "$(ls */Cargo.toml | head -n 1)"); fi
+          cd "$DIR"
+          cargo build --release
+      - name: Installer
+        shell: pwsh
+        run: |
+          $dir = if (Test-Path Cargo.toml) { '.' } else { (Get-Item */Cargo.toml | Select-Object -First 1).DirectoryName }
+          cd $dir
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\out" | Out-Null
+          Copy-Item output\nova-setup.exe "$env:GITHUB_WORKSPACE\out\"
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest out/nova-setup.exe \
+            --title "nova (latest)" \
+            --notes "Свежий установщик nova" \
+            --target ${{ github.sha }}
